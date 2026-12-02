@@ -1,9 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { get, mutate, cp } from "../client.js";
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+import { get, mutate, cp, uploadMultipart } from "../client.js";
 
 const R = { annotations: { readOnlyHint: true } } as const;
 const W = { annotations: { readOnlyHint: false } } as const;
+const D = { annotations: { readOnlyHint: false, destructiveHint: true } } as const;
 
 function ok(data: unknown) {
     return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -16,6 +19,49 @@ function err(e: unknown) {
         isError: true as const,
     };
 }
+
+const inboxUploadSchema = z
+    .object({
+        filename: z
+            .string()
+            .optional()
+            .describe(
+                "Filename incl. extension (.pdf, .png, .jpg, .jpeg, .gif). Required with fileBase64; defaults to the basename of filePath",
+            ),
+        filePath: z.string().optional().describe("Local path to the file on this machine"),
+        fileBase64: z.string().optional().describe("Base64-encoded file contents"),
+        name: z
+            .string()
+            .optional()
+            .describe("Display name of the inbox document; defaults to filename"),
+        description: z.string().optional().describe("Optional description"),
+    })
+    .superRefine((v, ctx) => {
+        if (!v.filePath === !v.fileBase64) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Provide exactly one of filePath or fileBase64",
+            });
+        }
+        if (v.fileBase64 && !v.filename) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "filename is required when using fileBase64",
+            });
+        }
+    });
+
+const productBody = z.object({
+    name: z.string(),
+    productNumber: z.string().optional().describe("Varenummer"),
+    note: z.string().max(200).optional(),
+    unitPrice: z.number().int().optional().describe("Unit price excl. VAT in øre (NOK cents)"),
+    costPrice: z.number().int().optional().describe("Cost price in øre"),
+    stock: z.number().optional(),
+    incomeAccount: z.string().describe('Income account, e.g. "3000"'),
+    vatType: z.string().describe('VAT type, e.g. "HIGH", "MEDIUM", "LOW", "EXEMPT", "OUTSIDE"'),
+    active: z.boolean(),
+});
 
 const paging = z.object({
     page: z.number().int().optional(),
@@ -143,6 +189,141 @@ export function register(server: McpServer) {
         async (p) => {
             try {
                 return ok(await get(cp("/inbox"), p));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_get_inbox_document",
+        {
+            ...R,
+            description: "Returns a single inbox document",
+            inputSchema: z.object({ inboxDocumentId: z.number().int() }),
+        },
+        async ({ inboxDocumentId }) => {
+            try {
+                return ok(await get(cp(`/inbox/${inboxDocumentId}`)));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_upload_inbox_document",
+        {
+            ...W,
+            description:
+                "Uploads a document (receipt/invoice as PDF or image) to the company inbox in Fiken, where it can later be booked",
+            inputSchema: inboxUploadSchema,
+        },
+        async (raw) => {
+            try {
+                const { filename, filePath, fileBase64, name, description } =
+                    inboxUploadSchema.parse(raw);
+                const resolvedFilename = filename ?? basename(filePath!);
+                if (!/\.(png|jpe?g|gif|pdf)$/i.test(resolvedFilename)) {
+                    throw new Error("filename must end with .png, .jpeg, .jpg, .gif, or .pdf");
+                }
+                const bytes =
+                    fileBase64 !== undefined
+                        ? Buffer.from(fileBase64, "base64")
+                        : await readFile(filePath!);
+                const form = new FormData();
+                form.append("name", name ?? resolvedFilename);
+                form.append("filename", resolvedFilename);
+                if (description) form.append("description", description);
+                form.append("file", new Blob([bytes]), resolvedFilename);
+                return ok(await uploadMultipart(cp("/inbox"), undefined, form));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_delete_inbox_document",
+        {
+            ...D,
+            description: "Deletes a document from the company inbox",
+            inputSchema: z.object({ inboxDocumentId: z.number().int() }),
+        },
+        async ({ inboxDocumentId }) => {
+            try {
+                return ok(await mutate("DELETE", cp(`/inbox/${inboxDocumentId}`)));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    // Products
+    server.registerTool(
+        "fiken_list_products",
+        {
+            ...R,
+            description: "Returns products for the company",
+            inputSchema: z.object({
+                ...paging.shape,
+                name: z.string().optional().describe("Exact product name"),
+                productNumber: z.string().optional(),
+                active: z.boolean().optional(),
+                lastModifiedGe: z.string().optional().describe("YYYY-MM-DD"),
+            }),
+        },
+        async (p) => {
+            try {
+                return ok(await get(cp("/products"), p));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_get_product",
+        {
+            ...R,
+            description: "Returns a single product",
+            inputSchema: z.object({ productId: z.number().int() }),
+        },
+        async ({ productId }) => {
+            try {
+                return ok(await get(cp(`/products/${productId}`)));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_create_product",
+        {
+            ...W,
+            description: "Creates a product. Prices are in øre (NOK cents)",
+            inputSchema: productBody,
+        },
+        async (body) => {
+            try {
+                return ok(await mutate("POST", cp("/products"), body));
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_update_product",
+        {
+            ...W,
+            description: "Updates (replaces) a product. Prices are in øre (NOK cents)",
+            inputSchema: productBody.extend({ productId: z.number().int() }),
+        },
+        async ({ productId, ...body }) => {
+            try {
+                return ok(await mutate("PUT", cp(`/products/${productId}`), body));
             } catch (e) {
                 return err(e);
             }

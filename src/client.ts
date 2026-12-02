@@ -19,6 +19,41 @@ export function cp(path: string): string {
 
 type Params = Record<string, string | number | boolean | undefined | null>;
 
+/*
+ * Fiken allows only ONE concurrent request per user; concurrent calls may return 429
+ * and repeated violations can lead to a ban. MCP clients often call several tools in
+ * parallel, so every request is serialized through this queue. A 429 is retried with
+ * backoff (Retry-After honoured when present).
+ */
+let queue: Promise<unknown> = Promise.resolve();
+const MAX_RETRIES = 3;
+
+export function serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = queue.then(fn, fn);
+    queue = run.catch(() => undefined);
+    return run;
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelayMs(r: Response, attempt: number): number {
+    const ra = Number(r.headers.get("Retry-After"));
+    if (Number.isFinite(ra) && ra > 0) return Math.min(ra * 1000, 30_000);
+    return 500 * 2 ** attempt;
+}
+
+async function request(url: URL | string, init: RequestInit): Promise<Response> {
+    return serialize(async () => {
+        for (let attempt = 0; ; attempt++) {
+            const r = await fetch(url, init);
+            if (r.status !== 429 || attempt >= MAX_RETRIES) return r;
+            await sleep(retryDelayMs(r, attempt));
+        }
+    });
+}
+
 async function parseMutationResponse(r: Response): Promise<unknown> {
     if (!r.ok) throw new Error(`Fiken ${r.status}: ${await r.text()}`);
     if (r.status === 204) return { success: true };
@@ -37,7 +72,7 @@ export async function get(path: string, params?: Params): Promise<unknown> {
             if (v != null) url.searchParams.set(k, String(v));
         }
     }
-    const r = await fetch(url, {
+    const r = await request(url, {
         headers: { Authorization: `Bearer ${token()}` },
     });
     if (!r.ok) throw new Error(`Fiken ${r.status}: ${await r.text()}`);
@@ -45,7 +80,7 @@ export async function get(path: string, params?: Params): Promise<unknown> {
 }
 
 export async function mutate(method: string, path: string, body?: unknown): Promise<unknown> {
-    const r = await fetch(`${BASE}${path}`, {
+    const r = await request(`${BASE}${path}`, {
         method,
         headers: {
             Authorization: `Bearer ${token()}`,
@@ -67,7 +102,7 @@ export async function uploadMultipart(
             if (v != null) url.searchParams.set(k, String(v));
         }
     }
-    const r = await fetch(url, {
+    const r = await request(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${token()}` },
         body: form,

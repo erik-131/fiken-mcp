@@ -261,4 +261,42 @@ describe("client", () => {
             ).rejects.toThrow("Fiken 400: Bad Request");
         });
     });
+
+    describe("concurrency and rate limiting", () => {
+        it("never runs two requests at the same time", async () => {
+            let inFlight = 0;
+            let maxInFlight = 0;
+            mockFetch.mockImplementation(async () => {
+                inFlight++;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                await new Promise((r) => setTimeout(r, 5));
+                inFlight--;
+                return makeResponse(200, { ok: true });
+            });
+            await Promise.all([get("/a"), get("/b"), mutate("POST", "/c", {}), get("/d")]);
+            expect(maxInFlight).toBe(1);
+            expect(mockFetch).toHaveBeenCalledTimes(4);
+        });
+
+        it("retries on 429 and succeeds", async () => {
+            mockFetch
+                .mockResolvedValueOnce(makeResponse(429, "slow down", { "Retry-After": "0.01" }))
+                .mockResolvedValueOnce(makeResponse(200, { ok: 1 }));
+            await expect(get("/x")).resolves.toEqual({ ok: 1 });
+            expect(mockFetch).toHaveBeenCalledTimes(2);
+        });
+
+        it("gives up after max retries", async () => {
+            mockFetch.mockResolvedValue(makeResponse(429, "slow down", { "Retry-After": "0.01" }));
+            await expect(get("/x")).rejects.toThrow("Fiken 429");
+            expect(mockFetch).toHaveBeenCalledTimes(4);
+        });
+
+        it("keeps working after a failed request", async () => {
+            mockFetch.mockRejectedValueOnce(new Error("network"));
+            await expect(get("/x")).rejects.toThrow("network");
+            mockFetch.mockResolvedValueOnce(makeResponse(200, { ok: 2 }));
+            await expect(get("/y")).resolves.toEqual({ ok: 2 });
+        });
+    });
 });

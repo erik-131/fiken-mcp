@@ -14,11 +14,14 @@ import { register as registerTransactions } from "./tools/transactions.js";
 import { register as registerPurchases } from "./tools/purchases.js";
 import { register as registerSales } from "./tools/sales.js";
 import { register as registerMisc } from "./tools/misc.js";
+import { applyToolFilter } from "./toolFilter.js";
 
 const server = new McpServer({
     name: "fiken-mcp",
     version: "1.0.0",
 });
+
+const skipped = applyToolFilter(server);
 
 registerUser(server);
 registerAccounts(server);
@@ -32,6 +35,10 @@ registerTransactions(server);
 registerPurchases(server);
 registerSales(server);
 registerMisc(server);
+
+if (skipped.length > 0) {
+    console.error(`fiken-mcp: ${skipped.length} tools disabled (${skipped.join(", ")})`);
+}
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

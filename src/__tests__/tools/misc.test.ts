@@ -3,16 +3,18 @@ import { vi, describe, it, expect, beforeAll, beforeEach } from "vitest";
 vi.mock("../../client.js", () => ({
     get: vi.fn(),
     mutate: vi.fn(),
+    uploadMultipart: vi.fn(),
     cp: vi.fn((path: string) => `/companies/test-slug${path}`),
     slug: vi.fn(() => "test-slug"),
 }));
 
-import { get, mutate } from "../../client.js";
+import { get, mutate, uploadMultipart } from "../../client.js";
 import { register } from "../../tools/misc.js";
 import { createMockServer } from "../helpers.js";
 
 const mockGet = vi.mocked(get);
 const mockMutate = vi.mocked(mutate);
+const mockUpload = vi.mocked(uploadMultipart);
 const server = createMockServer();
 
 beforeAll(() => {
@@ -145,5 +147,78 @@ describe("fiken_list_inbox", () => {
         mockGet.mockRejectedValue(new Error("Fiken 401: Unauthorized"));
         const result = await server.getHandler("fiken_list_inbox")({});
         expect(result.isError).toBe(true);
+    });
+});
+
+describe("fiken_upload_inbox_document", () => {
+    it("posts multipart form to /inbox", async () => {
+        mockUpload.mockResolvedValue({ created: true, location: "x" });
+        const result = await server.getHandler("fiken_upload_inbox_document")({
+            fileBase64: Buffer.from("pdfdata").toString("base64"),
+            filename: "kvittering.pdf",
+            description: "Test",
+        });
+        expect(result.isError).toBeUndefined();
+        const [path, params, form] = mockUpload.mock.calls[0];
+        expect(path).toBe("/companies/test-slug/inbox");
+        expect(params).toBeUndefined();
+        const fd = form as FormData;
+        expect(fd.get("name")).toBe("kvittering.pdf");
+        expect(fd.get("filename")).toBe("kvittering.pdf");
+        expect(fd.get("description")).toBe("Test");
+        expect(fd.get("file")).toBeInstanceOf(Blob);
+    });
+
+    it("rejects unsupported extension", async () => {
+        const result = await server.getHandler("fiken_upload_inbox_document")({
+            fileBase64: "AAAA",
+            filename: "x.docx",
+        });
+        expect(result.isError).toBe(true);
+        expect(mockUpload).not.toHaveBeenCalled();
+    });
+
+    it("requires exactly one source", async () => {
+        const result = await server.getHandler("fiken_upload_inbox_document")({
+            filename: "x.pdf",
+        });
+        expect(result.isError).toBe(true);
+    });
+});
+
+describe("inbox document get/delete", () => {
+    it("gets a document", async () => {
+        mockGet.mockResolvedValue({ documentId: 7 });
+        await server.getHandler("fiken_get_inbox_document")({ inboxDocumentId: 7 });
+        expect(mockGet).toHaveBeenCalledWith("/companies/test-slug/inbox/7");
+    });
+    it("deletes a document", async () => {
+        mockMutate.mockResolvedValue({ success: true });
+        await server.getHandler("fiken_delete_inbox_document")({ inboxDocumentId: 7 });
+        expect(mockMutate).toHaveBeenCalledWith("DELETE", "/companies/test-slug/inbox/7");
+    });
+});
+
+describe("products", () => {
+    const body = { name: "Attest", incomeAccount: "3000", vatType: "EXEMPT", active: true };
+    it("lists products", async () => {
+        mockGet.mockResolvedValue([]);
+        await server.getHandler("fiken_list_products")({ active: true });
+        expect(mockGet).toHaveBeenCalledWith("/companies/test-slug/products", { active: true });
+    });
+    it("gets a product", async () => {
+        mockGet.mockResolvedValue({});
+        await server.getHandler("fiken_get_product")({ productId: 3 });
+        expect(mockGet).toHaveBeenCalledWith("/companies/test-slug/products/3");
+    });
+    it("creates a product", async () => {
+        mockMutate.mockResolvedValue({ created: true });
+        await server.getHandler("fiken_create_product")(body);
+        expect(mockMutate).toHaveBeenCalledWith("POST", "/companies/test-slug/products", body);
+    });
+    it("updates a product", async () => {
+        mockMutate.mockResolvedValue({});
+        await server.getHandler("fiken_update_product")({ productId: 3, ...body });
+        expect(mockMutate).toHaveBeenCalledWith("PUT", "/companies/test-slug/products/3", body);
     });
 });
