@@ -159,3 +159,22 @@ describe("fiken_get_file tool", () => {
         expect(r.isError).toBe(true);
     });
 });
+
+describe("fiken_get_file schema", () => {
+    it("is a plain ZodObject so the SDK can publish a JSON schema", async () => {
+        const { z } = await import("zod");
+        let captured: unknown;
+        const fake = {
+            registerTool(_n: string, cfg: { inputSchema: unknown }) {
+                captured = cfg.inputSchema;
+            },
+        };
+        register(fake as never);
+        expect(captured).toBeInstanceOf(z.ZodObject);
+        expect(Object.keys((captured as { shape: object }).shape)).toEqual([
+            "inboxDocumentId",
+            "url",
+            "format",
+        ]);
+    });
+});

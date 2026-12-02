@@ -92,34 +92,30 @@ export async function renderFile(
     };
 }
 
-const fileSchema = z
-    .object({
-        inboxDocumentId: z
-            .number()
-            .int()
-            .optional()
-            .describe("ID of an inbox document (from fiken_list_inbox)"),
-        url: z
-            .string()
-            .optional()
-            .describe(
-                "A Fiken file URL (documentUrl / downloadUrl starting with https://api.fiken.no/api/v2/files/) from an inbox document or an attachment on a sale, purchase or journal entry",
-            ),
-        format: z
-            .enum(["auto", "base64"])
-            .optional()
-            .describe(
-                "auto (default): PDF → extracted text per page, image → image content. base64: raw file as base64 text",
-            ),
-    })
-    .superRefine((v, ctx) => {
-        if ((v.inboxDocumentId == null) === (v.url == null)) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Provide exactly one of inboxDocumentId or url",
-            });
-        }
-    });
+const fileShape = {
+    inboxDocumentId: z
+        .number()
+        .int()
+        .optional()
+        .describe("ID of an inbox document (from fiken_list_inbox)"),
+    url: z
+        .string()
+        .optional()
+        .describe(
+            "A Fiken file URL (documentUrl / downloadUrl starting with https://api.fiken.no/api/v2/files/) from an inbox document or an attachment on a sale, purchase or journal entry",
+        ),
+    format: z
+        .enum(["auto", "base64"])
+        .optional()
+        .describe(
+            "auto (default): PDF → extracted text per page, image → image content. base64: raw file as base64 text",
+        ),
+};
+
+// NB: inputSchema must stay a plain z.object (no .superRefine): the MCP SDK cannot
+// derive a JSON schema from ZodEffects and would advertise an empty schema, so
+// clients send numbers as strings. The either/or check is done in the handler.
+const fileSchema = z.object(fileShape);
 
 export function register(server: McpServer) {
     server.registerTool(
@@ -133,6 +129,9 @@ export function register(server: McpServer) {
         async (raw) => {
             try {
                 const p = fileSchema.parse(raw);
+                if ((p.inboxDocumentId == null) === (p.url == null)) {
+                    throw new Error("Provide exactly one of inboxDocumentId or url");
+                }
                 let url = p.url;
                 if (p.inboxDocumentId != null) {
                     const doc = (await get(cp(`/inbox/${p.inboxDocumentId}`))) as {
