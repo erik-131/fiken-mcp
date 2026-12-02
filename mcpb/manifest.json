@@ -1,0 +1,57 @@
+{
+  "manifest_version": "0.3",
+  "name": "fiken-mcp",
+  "display_name": "Fiken",
+  "version": "1.2.0",
+  "description": "Fiken accounting API (unofficial). Serialized requests, inbox upload, delete tools off by default.",
+  "author": { "name": "erik-131 (fork of gronnmann/fiken-mcp)" },
+  "repository": { "type": "git", "url": "https://github.com/erik-131/fiken-mcp" },
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "FIKEN_API_TOKEN": "${user_config.api_token}",
+        "FIKEN_COMPANY_SLUG": "${user_config.company_slug}",
+        "FIKEN_ALLOW_DELETE": "${user_config.allow_delete}",
+        "FIKEN_READ_ONLY": "${user_config.read_only}"
+      }
+    }
+  },
+  "user_config": {
+    "api_token": {
+      "type": "string",
+      "title": "Fiken API-nøkkel",
+      "description": "Personlig API-nøkkel fra fiken.no → Rediger konto → API",
+      "sensitive": true,
+      "required": true
+    },
+    "company_slug": {
+      "type": "string",
+      "title": "Foretaks-slug",
+      "description": "Fra adressen fiken.no/foretak/<slug>/...",
+      "required": true
+    },
+    "allow_delete": {
+      "type": "boolean",
+      "title": "Tillat slette-verktøy",
+      "description": "Aktiverer fiken_delete_* (13 verktøy)",
+      "default": false,
+      "required": false
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Kun lesetilgang",
+      "description": "Registrerer bare leseverktøy",
+      "default": false,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32", "darwin", "linux"],
+    "runtimes": { "node": ">=18.0.0" }
+  }
+}

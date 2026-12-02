@@ -4,7 +4,9 @@
 > - All `fiken_delete_*` tools are **disabled by default**. Set `FIKEN_ALLOW_DELETE=true` to enable them.
 > - `FIKEN_READ_ONLY=true` registers only read-only tools.
 >
-> Run from a local clone (`pnpm install --frozen-lockfile && pnpm build`, then `node build/index.js`) instead of `npx fiken-mcp`.
+> **Claude Desktop extension:** `mcpb/build.sh` produces `fiken-mcp.mcpb` (single bundled file, runs on Claude Desktop's built-in Node; token stored via the extension settings).
+>
+> Or run from a local clone (`pnpm install --frozen-lockfile && pnpm build`, then `node build/index.js`) instead of `npx fiken-mcp`.
 
 # fiken-mcp: Model Context Protocol Server for Fiken Accounting API
 
