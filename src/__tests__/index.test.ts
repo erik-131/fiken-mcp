@@ -23,6 +23,7 @@ const registerPurchases = vi.fn();
 const registerSales = vi.fn();
 const registerMisc = vi.fn();
 const registerFiles = vi.fn();
+const registerAttachments = vi.fn();
 
 vi.mock("../tools/user.js", () => ({ register: registerUser }));
 vi.mock("../tools/accounts.js", () => ({ register: registerAccounts }));
@@ -37,6 +38,7 @@ vi.mock("../tools/purchases.js", () => ({ register: registerPurchases }));
 vi.mock("../tools/sales.js", () => ({ register: registerSales }));
 vi.mock("../tools/misc.js", () => ({ register: registerMisc }));
 vi.mock("../tools/files.js", () => ({ register: registerFiles }));
+vi.mock("../tools/attachments.js", () => ({ register: registerAttachments }));
 
 describe("index", () => {
     beforeAll(async () => {
@@ -56,7 +58,7 @@ describe("index", () => {
         expect(mockConnect).toHaveBeenCalledWith(MockStdioTransport.mock.results[0].value);
     });
 
-    it("registers all 13 tool modules", () => {
+    it("registers all 14 tool modules", () => {
         const serverInstance = MockMcpServer.mock.results[0].value;
         expect(registerUser).toHaveBeenCalledWith(serverInstance);
         expect(registerAccounts).toHaveBeenCalledWith(serverInstance);
@@ -71,5 +73,6 @@ describe("index", () => {
         expect(registerSales).toHaveBeenCalledWith(serverInstance);
         expect(registerMisc).toHaveBeenCalledWith(serverInstance);
         expect(registerFiles).toHaveBeenCalledWith(serverInstance);
+        expect(registerAttachments).toHaveBeenCalledWith(serverInstance);
     });
 });

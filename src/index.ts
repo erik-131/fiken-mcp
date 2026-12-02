@@ -15,6 +15,7 @@ import { register as registerPurchases } from "./tools/purchases.js";
 import { register as registerSales } from "./tools/sales.js";
 import { register as registerMisc } from "./tools/misc.js";
 import { register as registerFiles } from "./tools/files.js";
+import { register as registerAttachments } from "./tools/attachments.js";
 import { applyToolFilter } from "./toolFilter.js";
 
 const server = new McpServer({
@@ -37,6 +38,7 @@ registerPurchases(server);
 registerSales(server);
 registerMisc(server);
 registerFiles(server);
+registerAttachments(server);
 
 if (skipped.length > 0) {
     console.error(`fiken-mcp: ${skipped.length} tools disabled (${skipped.join(", ")})`);
