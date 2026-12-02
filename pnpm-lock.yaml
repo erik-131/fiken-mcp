@@ -10,6 +10,9 @@ importers:
             "@modelcontextprotocol/sdk":
                 specifier: ^1.11.0
                 version: 1.29.0(zod@3.25.76)
+            unpdf:
+                specifier: ^2.2.3
+                version: 2.2.3
             zod:
                 specifier: ^3.24.0
                 version: 3.25.76
@@ -4129,6 +4132,20 @@ packages:
             }
         engines: { node: ">= 10.0.0" }
 
+    unpdf@2.2.3:
+        resolution:
+            {
+                integrity: sha512-fDdQW4Wh+fYow4W0/Cid+Hh4ql1hw3RxhpwXCVHrDzwOpcptqww5QejjssClz7l/srO1S8ObdYswXQbtg+bjbg==,
+            }
+        peerDependencies:
+            "@napi-rs/canvas": ^0.1.69 || ^1.0.0
+            pdfjs-dist: "*"
+        peerDependenciesMeta:
+            "@napi-rs/canvas":
+                optional: true
+            pdfjs-dist:
+                optional: true
+
     unpipe@1.0.0:
         resolution:
             {
@@ -6703,6 +6720,8 @@ snapshots:
     universalify@0.1.2: {}
 
     universalify@2.0.1: {}
+
+    unpdf@2.2.3: {}
 
     unpipe@1.0.0: {}
 

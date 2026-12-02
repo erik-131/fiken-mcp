@@ -1,6 +1,7 @@
 > **Fork by erik-131.** Changes vs. upstream:
 > - All API calls are serialized (Fiken allows only one concurrent request) with retry/backoff on 429.
 > - New tools: `fiken_upload_inbox_document`, `fiken_get_inbox_document`, `fiken_delete_inbox_document`, `fiken_list_products`, `fiken_get_product`, `fiken_create_product`, `fiken_update_product`.
+> - New read-only tool `fiken_get_file`: reads the *content* of an inbox document (`inboxDocumentId`) or any attachment (`documentUrl`/`downloadUrl`). PDFs come back as extracted text per page, images as image content, or raw base64 with `format: "base64"`. Only `https://api.fiken.no/api/v2/files/` URLs are accepted, so the token is never sent elsewhere.
 > - All `fiken_delete_*` tools are **disabled by default**. Set `FIKEN_ALLOW_DELETE=true` to enable them.
 > - `FIKEN_READ_ONLY=true` registers only read-only tools.
 >
