@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "fiken-mcp",
   "display_name": "Fiken",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Fiken accounting API (unofficial). Serialized requests, inbox upload, delete tools off by default.",
   "author": { "name": "erik-131 (fork of gronnmann/fiken-mcp)" },
   "repository": { "type": "git", "url": "https://github.com/erik-131/fiken-mcp" },

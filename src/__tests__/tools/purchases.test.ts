@@ -202,7 +202,9 @@ describe("fiken_add_purchase_attachment", () => {
             attachToSale: true,
         });
         expect(missing.isError).toBe(true);
-        expect(missing.content[0].text).toContain("Either filePath or fileBase64 is required");
+        expect(missing.content[0].text).toContain(
+            "Provide exactly one of inboxDocumentId, filePath or fileBase64",
+        );
 
         const duplicate = await server.getHandler("fiken_add_purchase_attachment")({
             purchaseId: 1,
@@ -212,7 +214,9 @@ describe("fiken_add_purchase_attachment", () => {
             attachToSale: true,
         });
         expect(duplicate.isError).toBe(true);
-        expect(duplicate.content[0].text).toContain("Provide only one of filePath or fileBase64");
+        expect(duplicate.content[0].text).toContain(
+            "Provide exactly one of inboxDocumentId, filePath or fileBase64",
+        );
     });
 
     it("rejects unsupported filenames", async () => {
@@ -229,17 +233,31 @@ describe("fiken_add_purchase_attachment", () => {
         );
     });
 
-    it("rejects calls without an attachment classification flag", async () => {
-        const result = await server.getHandler("fiken_add_purchase_attachment")({
+    it("defaults to attaching to the purchase when no flag is given", async () => {
+        mockUploadMultipart.mockResolvedValue({ created: true });
+        await server.getHandler("fiken_add_purchase_attachment")({
             purchaseId: 1,
             filename: "receipt.pdf",
             fileBase64: Buffer.from("pdf").toString("base64"),
         });
+        const [, params] = mockUploadMultipart.mock.calls[0];
+        expect(params).toEqual({ attachToPayment: undefined, attachToSale: true });
+    });
 
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain(
-            "At least one of attachToPayment or attachToSale must be true",
-        );
+    it("attaches an inbox document by id without uploading a file", async () => {
+        mockUploadMultipart.mockResolvedValue({ created: true });
+        await server.getHandler("fiken_add_purchase_attachment")({
+            purchaseId: 1,
+            inboxDocumentId: 99,
+        });
+        const [path, params, form] = mockUploadMultipart.mock.calls[0];
+        expect(path).toBe("/companies/test-slug/purchases/1/attachments");
+        expect(params).toEqual({
+            inboxDocumentId: 99,
+            attachToPayment: undefined,
+            attachToSale: true,
+        });
+        expect([...(form as FormData).keys()]).toEqual([]);
     });
 
     it("returns error on upload failure", async () => {
