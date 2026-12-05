@@ -46,9 +46,32 @@ export async function pdfToText(
     return { totalPages, pages: text as string[] };
 }
 
+/** Parses a page selection such as "1", "1-3" or "1,3,5-6" into a set of 1-based page numbers. */
+export function parsePages(spec: string | undefined, totalPages: number): Set<number> | undefined {
+    if (spec == null || spec.trim() === "") return undefined;
+    const out = new Set<number>();
+    for (const part of spec.split(",")) {
+        const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+        if (!m) throw new Error(`Invalid pages value "${spec}". Use e.g. "1", "1-3" or "1,3"`);
+        const from = Number(m[1]);
+        const to = m[2] ? Number(m[2]) : from;
+        if (from < 1 || to < from) throw new Error(`Invalid page range "${part.trim()}"`);
+        for (let n = from; n <= Math.min(to, totalPages); n++) out.add(n);
+    }
+    return out;
+}
+
+export interface RenderOptions {
+    /** Page selection for PDFs, e.g. "1" or "1-2". Default: all pages. */
+    pages?: string;
+    /** Truncate extracted PDF text to this many characters. */
+    maxChars?: number;
+}
+
 export async function renderFile(
     f: DownloadedFile,
     format: "auto" | "base64",
+    opts: RenderOptions = {},
 ): Promise<{ content: Content[] }> {
     const header = `File: ${f.filename} (${f.contentType}, ${f.bytes.byteLength} bytes)`;
     const b64 = () => Buffer.from(f.bytes).toString("base64");
@@ -58,9 +81,15 @@ export async function renderFile(
     }
     if (isPdf(f)) {
         const { totalPages, pages } = await pdfToText(f.bytes);
-        const body = pages
-            .map((t, i) => `--- Page ${i + 1}/${totalPages} ---\n${t.trim()}`)
+        const wanted = parsePages(opts.pages, totalPages);
+        let body = pages
+            .map((t, i) => ({ t, n: i + 1 }))
+            .filter(({ n }) => !wanted || wanted.has(n))
+            .map(({ t, n }) => `--- Page ${n}/${totalPages} ---\n${t.trim()}`)
             .join("\n\n");
+        if (opts.maxChars != null && body.length > opts.maxChars) {
+            body = `${body.slice(0, opts.maxChars)}\n[truncated at ${opts.maxChars} characters]`;
+        }
         const empty = pages.every((t) => !t.trim());
         return {
             content: [
@@ -110,7 +139,40 @@ const fileShape = {
         .describe(
             "auto (default): PDF → extracted text per page, image → image content. base64: raw file as base64 text",
         ),
+    pages: z
+        .string()
+        .optional()
+        .describe('PDF only: pages to return, e.g. "1", "1-2" or "1,3". Default: all pages'),
+    maxChars: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("PDF only: truncate the extracted text to this many characters"),
 };
+
+const MAX_BATCH = 40;
+
+const filesShape = {
+    inboxDocumentIds: z
+        .array(z.number().int())
+        .min(1)
+        .max(MAX_BATCH)
+        .describe(`IDs of inbox documents to read (max ${MAX_BATCH} per call)`),
+    pages: z
+        .string()
+        .optional()
+        .describe(
+            'Pages to return from each PDF, e.g. "1" (default) or "1-2". Use "all" for every page',
+        ),
+    maxCharsPerFile: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Truncate each document's text to this many characters (default 1500)"),
+};
+const filesSchema = z.object(filesShape);
 
 // NB: inputSchema must stay a plain z.object (no .superRefine): the MCP SDK cannot
 // derive a JSON schema from ZodEffects and would advertise an empty schema, so
@@ -141,7 +203,55 @@ export function register(server: McpServer) {
                     url = doc.documentUrl;
                 }
                 const file = await getFile(url!);
-                return await renderFile(file, p.format ?? "auto");
+                return await renderFile(file, p.format ?? "auto", {
+                    pages: p.pages,
+                    maxChars: p.maxChars,
+                });
+            } catch (e) {
+                return err(e);
+            }
+        },
+    );
+
+    server.registerTool(
+        "fiken_get_files",
+        {
+            ...R,
+            description:
+                "Reads the text of SEVERAL inbox PDFs in one call (default: page 1 of each, max 1500 characters per file). Use for bulk reading of similar documents such as settlement or balance reports. Images and scanned PDFs are only listed; read those one at a time with fiken_get_file. Read-only.",
+            inputSchema: filesSchema,
+        },
+        async (raw) => {
+            try {
+                const p = filesSchema.parse(raw);
+                const pages = p.pages === "all" ? undefined : (p.pages ?? "1");
+                const maxChars = p.maxCharsPerFile ?? 1500;
+                const parts: string[] = [];
+                for (const id of p.inboxDocumentIds) {
+                    try {
+                        const doc = (await get(cp(`/inbox/${id}`))) as { documentUrl?: string };
+                        if (!doc?.documentUrl) throw new Error("no documentUrl");
+                        const file = await getFile(doc.documentUrl);
+                        if (!isPdf(file)) {
+                            parts.push(
+                                `=== ${id} | ${file.filename} ===\n(${file.contentType}: not a PDF, use fiken_get_file)`,
+                            );
+                            continue;
+                        }
+                        const rendered = await renderFile(file, "auto", { pages, maxChars });
+                        const text = (rendered.content[0] as { text: string }).text
+                            .split("\n")
+                            .slice(1)
+                            .join("\n")
+                            .trim();
+                        parts.push(`=== ${id} | ${file.filename} ===\n${text}`);
+                    } catch (e) {
+                        parts.push(
+                            `=== ${id} ===\nError: ${e instanceof Error ? e.message : String(e)}`,
+                        );
+                    }
+                }
+                return { content: [{ type: "text" as const, text: parts.join("\n\n") }] };
             } catch (e) {
                 return err(e);
             }
