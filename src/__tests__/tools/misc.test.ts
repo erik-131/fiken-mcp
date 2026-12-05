@@ -134,13 +134,77 @@ describe("fiken_list_time_users", () => {
 });
 
 describe("fiken_list_inbox", () => {
-    it("calls GET /inbox with filters", async () => {
-        const data = [{ documentId: 1, name: "Invoice.pdf", status: "new" }];
-        mockGet.mockResolvedValue(data);
-        const params = { page: 0, pageSize: 25, status: "new", name: "Invoice" };
+    const docs = [
+        {
+            documentId: 1,
+            name: "pridok november 2026.pdf",
+            filename: "pridok november 2026.pdf",
+            status: true,
+            createdAt: "2026-11-30T20:38:38.672329+01:00",
+        },
+        {
+            documentId: 2,
+            name: "03.12.2026-14:30",
+            description: "PayEx",
+            filename: "fiken-bilag-2026-12-03-1.pdf",
+            status: false,
+            createdAt: "2026-12-03T14:30:39.529956+01:00",
+        },
+    ];
+
+    it("returns one compact line per document by default", async () => {
+        mockGet.mockResolvedValue(docs);
+        const params = { page: 0, pageSize: 25, name: "pridok" };
         const result = await server.getHandler("fiken_list_inbox")(params);
         expect(mockGet).toHaveBeenCalledWith("/companies/test-slug/inbox", params);
-        expect(result.content[0].text).toBe(JSON.stringify(data, null, 2));
+        const lines = result.content[0].text.split("\n");
+        expect(lines[0]).toBe("2 document(s)");
+        expect(lines[1]).toBe(
+            "1 | 2026-11-30 20:38 | used | pridok november 2026.pdf |  | pridok november 2026.pdf",
+        );
+        expect(lines[2]).toContain("2 | 2026-12-03 14:30 | unused | 03.12.2026-14:30 | PayEx");
+    });
+
+    it("returns raw JSON with compact=false", async () => {
+        mockGet.mockResolvedValue(docs);
+        const result = await server.getHandler("fiken_list_inbox")({ compact: false });
+        expect(mockGet).toHaveBeenCalledWith("/companies/test-slug/inbox", {});
+        expect(result.content[0].text).toBe(JSON.stringify(docs, null, 2));
+    });
+
+    it("filters client-side on text, date and unused", async () => {
+        mockGet.mockResolvedValue(docs);
+        const h = server.getHandler("fiken_list_inbox");
+        expect((await h({ contains: "payex" })).content[0].text).toMatch(
+            /^1 document\(s\) of 2 fetched\n2 \|/,
+        );
+        expect((await h({ unusedOnly: true })).content[0].text).toMatch(/\n2 \|/);
+        expect((await h({ createdTo: "2026-11-30" })).content[0].text).toMatch(/\n1 \|/);
+        expect((await h({ createdFrom: "2026-12-04" })).content[0].text).toBe(
+            "0 document(s) of 2 fetched",
+        );
+    });
+
+    it("fetches every page with all=true", async () => {
+        const full = Array.from({ length: 100 }, (_, i) => ({
+            documentId: i + 10,
+            name: `d${i}`,
+            status: false,
+            createdAt: "2026-01-01T10:00:00+01:00",
+        }));
+        mockGet.mockReset();
+        mockGet.mockResolvedValueOnce(full).mockResolvedValueOnce(docs);
+        const result = await server.getHandler("fiken_list_inbox")({ all: true, page: 3 });
+        expect(mockGet).toHaveBeenCalledTimes(2);
+        expect(mockGet).toHaveBeenNthCalledWith(1, "/companies/test-slug/inbox", {
+            page: 0,
+            pageSize: 100,
+        });
+        expect(mockGet).toHaveBeenNthCalledWith(2, "/companies/test-slug/inbox", {
+            page: 1,
+            pageSize: 100,
+        });
+        expect(result.content[0].text.split("\n")[0]).toBe("102 document(s)");
     });
 
     it("returns error on failure", async () => {

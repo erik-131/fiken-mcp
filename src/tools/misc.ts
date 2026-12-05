@@ -68,6 +68,47 @@ const paging = z.object({
     pageSize: z.number().int().optional(),
 });
 
+interface InboxDoc {
+    documentId: number;
+    name?: string;
+    description?: string;
+    filename?: string;
+    status?: boolean;
+    createdAt?: string;
+}
+
+const INBOX_MAX_PAGES = 20;
+
+const inboxListSchema = z.object({
+    ...paging.shape,
+    sortBy: z
+        .string()
+        .optional()
+        .describe('"createdDate desc" (default), "createdDate asc", "name asc" or "name desc"'),
+    name: z.string().optional().describe("Server-side filter on the document name"),
+    status: z.string().optional().describe('Server-side filter: "all", "unused" or "used"'),
+    contains: z
+        .string()
+        .optional()
+        .describe("Case-insensitive match on name, description or filename (applied after fetch)"),
+    createdFrom: z.string().optional().describe("Only documents created on or after YYYY-MM-DD"),
+    createdTo: z.string().optional().describe("Only documents created on or before YYYY-MM-DD"),
+    unusedOnly: z
+        .boolean()
+        .optional()
+        .describe("Only documents not yet used for a sale, purchase or journal entry"),
+    all: z
+        .boolean()
+        .optional()
+        .describe(
+            "Fetch every page (up to 2000 documents) before filtering; ignores page/pageSize",
+        ),
+    compact: z
+        .boolean()
+        .optional()
+        .describe("One line per document (default true). false returns the raw JSON"),
+});
+
 export function register(server: McpServer) {
     // Products / reports
     server.registerTool(
@@ -177,18 +218,56 @@ export function register(server: McpServer) {
         "fiken_list_inbox",
         {
             ...R,
-            description: "Returns incoming documents in the company inbox",
-            inputSchema: z.object({
-                ...paging.shape,
-                sortBy: z.string().optional().describe('e.g. "createdDate desc"'),
-                name: z.string().optional(),
-                description: z.string().optional(),
-                status: z.string().optional().describe('e.g. "new", "approved"'),
-            }),
+            description:
+                "Lists documents in the company inbox, newest first. Returns one compact line per document (id | created | used/unused | name | description | filename) unless compact=false. Use all=true with contains / createdFrom / createdTo / unusedOnly to search the whole inbox in one call.",
+            inputSchema: inboxListSchema,
         },
-        async (p) => {
+        async (raw) => {
             try {
-                return ok(await get(cp("/inbox"), p));
+                const { contains, createdFrom, createdTo, unusedOnly, all, compact, ...api } =
+                    inboxListSchema.parse(raw);
+                let docs: InboxDoc[] = [];
+                if (all) {
+                    for (let page = 0; page < INBOX_MAX_PAGES; page++) {
+                        const batch = (await get(cp("/inbox"), {
+                            ...api,
+                            page,
+                            pageSize: 100,
+                        })) as InboxDoc[];
+                        docs.push(...batch);
+                        if (batch.length < 100) break;
+                    }
+                } else {
+                    docs = (await get(cp("/inbox"), api)) as InboxDoc[];
+                }
+                const needle = contains?.toLowerCase();
+                const filtered = docs.filter((d) => {
+                    const day = (d.createdAt ?? "").slice(0, 10);
+                    if (createdFrom && day < createdFrom) return false;
+                    if (createdTo && day > createdTo) return false;
+                    if (unusedOnly && d.status) return false;
+                    if (
+                        needle &&
+                        ![d.name, d.description, d.filename].some((v) =>
+                            (v ?? "").toLowerCase().includes(needle),
+                        )
+                    )
+                        return false;
+                    return true;
+                });
+                if (compact === false) return ok(filtered);
+                const lines = filtered.map((d) =>
+                    [
+                        d.documentId,
+                        (d.createdAt ?? "").slice(0, 16).replace("T", " "),
+                        d.status ? "used" : "unused",
+                        d.name ?? "",
+                        d.description ?? "",
+                        d.filename ?? "",
+                    ].join(" | "),
+                );
+                const head = `${filtered.length} document(s)${filtered.length !== docs.length ? ` of ${docs.length} fetched` : ""}`;
+                return { content: [{ type: "text" as const, text: [head, ...lines].join("\n") }] };
             } catch (e) {
                 return err(e);
             }

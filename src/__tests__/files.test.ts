@@ -4,7 +4,7 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
 import { getFile } from "../client.js";
-import { renderFile, register } from "../tools/files.js";
+import { renderFile, register, parsePages } from "../tools/files.js";
 import { createMockServer } from "./helpers.js";
 
 // Minimal valid one-page PDF containing the text "Pridok test 123"
@@ -161,20 +161,100 @@ describe("fiken_get_file tool", () => {
 });
 
 describe("fiken_get_file schema", () => {
-    it("is a plain ZodObject so the SDK can publish a JSON schema", async () => {
+    it("publishes plain ZodObjects so the SDK can derive JSON schemas", async () => {
         const { z } = await import("zod");
-        let captured: unknown;
+        const captured: Record<string, unknown> = {};
         const fake = {
-            registerTool(_n: string, cfg: { inputSchema: unknown }) {
-                captured = cfg.inputSchema;
+            registerTool(n: string, cfg: { inputSchema: unknown }) {
+                captured[n] = cfg.inputSchema;
             },
         };
         register(fake as never);
-        expect(captured).toBeInstanceOf(z.ZodObject);
-        expect(Object.keys((captured as { shape: object }).shape)).toEqual([
+        expect(captured.fiken_get_file).toBeInstanceOf(z.ZodObject);
+        expect(Object.keys((captured.fiken_get_file as { shape: object }).shape)).toEqual([
             "inboxDocumentId",
             "url",
             "format",
+            "pages",
+            "maxChars",
         ]);
+        expect(captured.fiken_get_files).toBeInstanceOf(z.ZodObject);
+        expect(Object.keys((captured.fiken_get_files as { shape: object }).shape)).toEqual([
+            "inboxDocumentIds",
+            "pages",
+            "maxCharsPerFile",
+        ]);
+    });
+});
+
+describe("parsePages", () => {
+    it("parses single pages, ranges and lists, clamped to the page count", () => {
+        expect(parsePages(undefined, 3)).toBeUndefined();
+        expect([...parsePages("1", 3)!]).toEqual([1]);
+        expect([...parsePages("1-2", 3)!]).toEqual([1, 2]);
+        expect([...parsePages("1, 3-9", 3)!]).toEqual([1, 3]);
+    });
+    it("rejects malformed input", () => {
+        expect(() => parsePages("a", 3)).toThrow(/Invalid pages/);
+        expect(() => parsePages("3-1", 3)).toThrow(/Invalid page range/);
+        expect(() => parsePages("0", 3)).toThrow(/Invalid page range/);
+    });
+});
+
+describe("renderFile options", () => {
+    const pdf = () => ({
+        bytes: makePdf("Balance report Amount 9 130.00 Fees -603.85"),
+        contentType: "application/pdf",
+        filename: "report.pdf",
+    });
+    it("returns only the requested pages", async () => {
+        const one = await renderFile(pdf(), "auto", { pages: "1" });
+        expect((one.content[0] as { text: string }).text).toContain("--- Page 1/1 ---");
+        const none = await renderFile(pdf(), "auto", { pages: "2" });
+        expect((none.content[0] as { text: string }).text).not.toContain("Balance report");
+    });
+    it("truncates to maxChars", async () => {
+        const r = await renderFile(pdf(), "auto", { maxChars: 30 });
+        const text = (r.content[0] as { text: string }).text;
+        expect(text).toContain("[truncated at 30 characters]");
+        expect(text).not.toContain("603.85");
+    });
+});
+
+describe("fiken_get_files tool", () => {
+    const server = createMockServer();
+    register(server);
+    const ORIG = { ...process.env };
+    beforeEach(() => {
+        process.env.FIKEN_API_TOKEN = "test-token";
+        process.env.FIKEN_COMPANY_SLUG = "test-slug";
+        mockFetch.mockReset();
+    });
+    afterEach(() => {
+        process.env = { ...ORIG };
+    });
+
+    it("reads page 1 of each PDF and reports per-file errors inline", async () => {
+        const json = (o: unknown) => binResponse(200, new TextEncoder().encode(JSON.stringify(o)));
+        mockFetch
+            .mockResolvedValueOnce(json({ documentUrl: FILE_URL }))
+            .mockResolvedValueOnce(
+                binResponse(200, makePdf("Transferred amount 8 439.90"), {
+                    "Content-Type": "application/pdf",
+                }),
+            )
+            .mockResolvedValueOnce(json({}));
+        const r = await server.getHandler("fiken_get_files")({ inboxDocumentIds: [11, 12] });
+        expect(r.isError).toBeUndefined();
+        const text = r.content[0].text;
+        expect(text).toContain("=== 11 | ");
+        expect(text).toContain("Transferred amount 8 439.90");
+        expect(text).not.toContain("File: ");
+        expect(text).toContain("=== 12 ===\nError: no documentUrl");
+    });
+
+    it("rejects an empty id list", async () => {
+        const r = await server.getHandler("fiken_get_files")({ inboxDocumentIds: [] });
+        expect(r.isError).toBe(true);
     });
 });
